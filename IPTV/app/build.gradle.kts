@@ -10,8 +10,8 @@ android {
         applicationId = "com.perso.iptv"
         minSdk = 23
         targetSdk = 34
-        versionCode = 32
-        versionName = "3.5.3"
+        versionCode = 41
+        versionName = "3.5.12"
     }
     signingConfigs {
         getByName("debug") {

@@ -56,7 +56,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -381,6 +383,7 @@ fun Home(api: Xtream, changeAccount: (String, String, String) -> Unit, logout: (
                     try {
                         repo.refreshContent(false)
                         repo.syncEpgIfDue()
+                        if (repo.syncFailed) repo.retrySync()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Throwable) { /* sera retenté */ }
@@ -400,6 +403,7 @@ fun Home(api: Xtream, changeAccount: (String, String, String) -> Unit, logout: (
             val fullJob = launch { repo.loadFull() }
             launch { repo.syncCloud() }
             repo.refreshContent(false)
+            if (repo.syncFailed) launch { repo.retrySync() }
             fullJob.join()
             repo.syncEpgIfDue()
         } catch (e: CancellationException) {
@@ -411,10 +415,46 @@ fun Home(api: Xtream, changeAccount: (String, String, String) -> Unit, logout: (
 
     val kind = when (tab) { 0 -> "live"; 1 -> "vod"; 2 -> "series"; else -> "" }
     val data = if (kind.isEmpty()) null else repo.data[kind]
-    val visPair by produceState(Pair(kind, data), kind, data, repo.hiddenVersion) {
-        value = Pair(kind, if (data == null) null else withContext(Dispatchers.Default) { repo.visible(kind, data) })
+    val hv = repo.hiddenVersion
+    val visPair by produceState(Pair<String, Data?>("", null), kind, data, hv) {
+        if (data == null) {
+            value = Pair(kind, null)
+        } else {
+            val c = visCache[kind]
+            if (c != null && c.first === data && c.second == hv) {
+                value = Pair(kind, c.third)
+            } else {
+                val v = withContext(Dispatchers.Default) { repo.visible(kind, data) }
+                visCache[kind] = Triple(data, hv, v)
+                value = Pair(kind, v)
+            }
+        }
     }
-    val vis = if (visPair.first == kind && visPair.second != null) visPair.second else data
+    val cachedVis = if (data != null) visCache[kind]?.takeIf { it.first === data && it.second == hv }?.third else null
+    // Préchauffage : Films et Séries sont filtrés (masqués retirés) en arrière-plan dès qu'ils sont chargés,
+    // pour que l'onglet s'ouvre tout de suite avec les bonnes affiches
+    val warmVod = repo.data["vod"]
+    val warmSeries = repo.data["series"]
+    LaunchedEffect(warmVod, warmSeries, hv) {
+        if (repo.hasHidden()) {
+            for ((k, d) in listOf("vod" to warmVod, "series" to warmSeries)) {
+                if (d == null) continue
+                val c = visCache[k]
+                if (c == null || c.first !== d || c.second != hv) {
+                    val v = withContext(Dispatchers.Default) { repo.visible(k, d) }
+                    visCache[k] = Triple(d, hv, v)
+                }
+            }
+        }
+    }
+    // Jamais les données brutes quand des catégories sont masquées : sinon la grande affiche (et le Top) peuvent venir d'une catégorie masquée
+    val vis = when {
+        data == null -> null
+        !repo.hasHidden() -> data
+        cachedVis != null -> cachedVis
+        visPair.first == kind -> visPair.second
+        else -> null
+    }
 
     val pageAlpha = remember { Animatable(1f) }
     LaunchedEffect(tab) {
@@ -426,8 +466,20 @@ fun Home(api: Xtream, changeAccount: (String, String, String) -> Unit, logout: (
         }
     }
     val hero = remember(kind) { HeroState() }
+    // si la grande affiche affichée appartient à une catégorie / un élément qu'on vient de masquer, on la remplace
+    LaunchedEffect(hv, vis) {
+        val cur = hero.shown
+        if (cur != null && vis != null && kind != "live" && vis.all.none { it.id == cur.id }) {
+            val first = vis.rows.asSequence().flatMap { it.items.asSequence() }.firstOrNull { !repo.isHiddenItem(kind, it) }
+            hero.item = first
+            hero.shown = first
+        }
+    }
     if (tab == 1 || tab == 2) {
-        HeroEffects(hero, kind, api, vis?.rows?.firstOrNull()?.items?.firstOrNull())
+        HeroEffects(
+            hero, kind, api, repo,
+            vis?.rows?.asSequence()?.flatMap { it.items.asSequence() }?.firstOrNull { !repo.isHiddenItem(kind, it) }
+        )
     }
 
     val openItem: (String, Item, List<Item>, Int) -> Unit = { k, item, sib, idx ->
@@ -450,7 +502,7 @@ fun Home(api: Xtream, changeAccount: (String, String, String) -> Unit, logout: (
         }
     } else {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(BG_TOP, BG)))) {
-            if (tab == 1 || tab == 2) HeroBackdrop(hero)
+            if (tab == 1 || tab == 2) HeroBackdrop(hero, kind, repo)
             Column(Modifier.fillMaxSize()) {
                 TopBar(tab, { tab = it }) { repo.status }
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha = pageAlpha.value }) {
@@ -635,11 +687,21 @@ class HeroState {
 }
 
 @Composable
-fun HeroEffects(hero: HeroState, kind: String, api: Xtream, first: Item?) {
+fun HeroEffects(hero: HeroState, kind: String, api: Xtream, repo: Repo, first: Item?) {
     LaunchedEffect(first?.id) {
         if (hero.shown == null) {
             hero.item = first
             hero.shown = first
+        }
+    }
+    // Dernier garde-fou : si l'élément mis en avant est masqué (lui-même ou sa catégorie), on le remplace tout de suite par un élément visible
+    val hvGuard = repo.hiddenVersion
+    LaunchedEffect(hero.shown?.id, hvGuard, first?.id) {
+        val s = hero.shown
+        if (s != null && repo.isHiddenItem(kind, s)) {
+            hero.item = first
+            hero.shown = first
+            hero.info = null
         }
     }
     val raw = hero.item
@@ -658,9 +720,12 @@ fun HeroEffects(hero: HeroState, kind: String, api: Xtream, first: Item?) {
 }
 
 @Composable
-fun HeroBackdrop(hero: HeroState) {
+fun HeroBackdrop(hero: HeroState, kind: String, repo: Repo) {
     val sh = hero.shown
-    Backdrop(hero.info?.backdrop ?: sh?.backdrop ?: sh?.img)
+    val hv = repo.hiddenVersion
+    // jamais d'image de fond pour un élément masqué ; et rien du tout si l'option est coupée dans Réglages
+    val blocked = !repo.heroBackdrop || (sh != null && repo.isHiddenItem(kind, sh))
+    Backdrop(if (blocked) null else hero.info?.backdrop ?: sh?.backdrop ?: sh?.img)
 }
 
 @Composable
@@ -721,6 +786,24 @@ fun HeroPanel(hero: HeroState, kind: String, focus: FocusRequester, onPlay: (Ite
 // Catégorie complète ouverte (type, titre, éléments) : retrouvée au retour d'une fiche détaillée
 private var lastCollection: Triple<String, String, List<Item>>? = null
 
+/** Données SANS les catégories / éléments masqués, gardées en mémoire pour ne jamais afficher (même une seconde) un film masqué. */
+private val visCache = HashMap<String, Triple<Data, Int, Data>>()
+
+/** Recherche : quand on revient d'une fiche (Retour), on retrouve le texte tapé, les résultats, la position et l'affiche ouverte. */
+private var lastSearchQ = ""
+private var lastSearchSel = "vod"
+private var lastSearchRes: Triple<List<Item>, List<Item>, List<Item>>? = null
+private var searchBack = false
+private class SearchPos(var index: Int = 0, var offset: Int = 0, var itemId: String = "")
+private var searchPos: SearchPos? = null
+
+/** Positions mémorisées pour revenir EXACTEMENT où l'on était après une fiche, une collection ou un changement d'onglet. */
+private class ShelfPos(var index: Int = 0, var offset: Int = 0, var rowKey: String = "", var itemId: String = "")
+private val shelfPos = HashMap<String, ShelfPos>()          // par type : "vod" / "series" (rangée et affiche en cours)
+private val rowStates = HashMap<String, LazyListState>()    // position horizontale de chaque rangée
+private class GridPos(var index: Int = 0, var offset: Int = 0, var itemId: String = "")
+private val gridPos = HashMap<String, GridPos>()            // par collection : « type|titre »
+
 @Composable
 fun Browse(
     data: Data, kind: String, hero: HeroState,
@@ -733,8 +816,9 @@ fun Browse(
     }
     val f = full
     if (f != null) {
-        BackHandler { full = null; lastCollection = null }
-        CollectionGrid(f.first, f.second, onOpen) { full = null; lastCollection = null }
+        val gk = "$kind|${f.first}"
+        BackHandler { gridPos.remove(gk); full = null; lastCollection = null }
+        CollectionGrid(f.first, f.second, gk, onOpen) { gridPos.remove(gk); full = null; lastCollection = null }
     } else {
         BrowseHome(data, kind, hero, favs, resumes, onPlay, onInfo, onResume, onOpen) { t, l -> full = t to l; lastCollection = Triple(kind, t, l) }
     }
@@ -750,7 +834,26 @@ fun BrowseHome(
 ) {
     val top = remember(data) { data.rows.firstOrNull()?.items?.take(10) ?: emptyList() }
     val onFocus: (Item) -> Unit = remember(hero) { { i: Item -> hero.item = i } }
-    val listState = rememberLazyListState()
+    val saved = remember(kind) { shelfPos[kind] }
+    val listState = rememberLazyListState(saved?.index ?: 0, saved?.offset ?: 0)
+    val restoreFr = remember { FocusRequester() }
+    val saveFocus: (String, String) -> Unit = { row, id ->
+        val sp = shelfPos.getOrPut(kind) { ShelfPos() }
+        sp.rowKey = row
+        sp.itemId = id
+    }
+    val fm: (String, String) -> FocusRequester? = { row, id ->
+        if (saved != null && saved.rowKey == row && saved.itemId == id) restoreFr else null
+    }
+    val rs: (String) -> LazyListState = { k -> rowStates.getOrPut("$kind|$k") { LazyListState() } }
+    // on mémorise la position de la liste quand on quitte l'écran (fiche, collection, autre onglet)
+    DisposableEffect(kind) {
+        onDispose {
+            val sp = shelfPos.getOrPut(kind) { ShelfPos() }
+            sp.index = listState.firstVisibleItemIndex
+            sp.offset = listState.firstVisibleItemScrollOffset
+        }
+    }
     val heroFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     val atTop by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 } }
@@ -764,6 +867,15 @@ fun BrowseHome(
     }
     // Quand on arrive sur une rangée, la liste se cale pour montrer son TITRE (la TV ne scrolle sinon que juste ce qu'il faut pour l'affiche)
     val baseRows = (if (resumes.isNotEmpty()) 1 else 0) + (if (favs.isNotEmpty()) 1 else 0) + (if (top.isNotEmpty()) 1 else 0)
+    // retour d'une fiche / d'une collection : le focus revient sur l'affiche où l'on était
+    LaunchedEffect(Unit) {
+        if (saved != null && saved.rowKey.isNotEmpty()) {
+            delay(150)
+            try { restoreFr.requestFocus() } catch (e: Exception) {
+                try { heroFocus.requestFocus() } catch (e2: Exception) { /* ignoré */ }
+            }
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         HeroPanel(hero, kind, heroFocus, onPlay, onInfo, compact = !atTop)
         LazyColumn(Modifier.fillMaxSize(), state = listState) {
@@ -776,16 +888,17 @@ fun BrowseHome(
                             modifier = Modifier.padding(start = 32.dp, top = 8.dp, bottom = 6.dp)
                         )
                         LazyRow(
+                            state = rs("resume"),
                             contentPadding = PaddingValues(horizontal = 32.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items(resumes) { r ->
                                 Poster(
                                     Item(id = r.url, name = r.title, img = r.img, cat = "", ext = ""),
-                                    2f / 3f, false, onFocus = {},
+                                    2f / 3f, false, onFocus = { saveFocus("resume", r.url) },
                                     progress = if (r.dur > 0) r.pos.toFloat() / r.dur else 0f,
-                                    w = ROW_W
-                                ) { onResume(r) }
+                                    w = ROW_W, focusMe = fm("resume", r.url)
+                                ) { saveFocus("resume", r.url); onResume(r) }
                             }
                         }
                     }
@@ -800,11 +913,14 @@ fun BrowseHome(
                             modifier = Modifier.padding(start = 32.dp, top = 8.dp, bottom = 6.dp)
                         )
                         LazyRow(
+                            state = rs("favs"),
                             contentPadding = PaddingValues(horizontal = 32.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items(favs) { it ->
-                                Poster(it, 2f / 3f, false, onFocus, w = ROW_W) { onOpen(it) }
+                                Poster(it, 2f / 3f, false, { i -> onFocus(i); saveFocus("favs", i.id) }, w = ROW_W, focusMe = fm("favs", it.id)) {
+                                    saveFocus("favs", it.id); onOpen(it)
+                                }
                             }
                         }
                     }
@@ -819,13 +935,16 @@ fun BrowseHome(
                             modifier = Modifier.padding(start = 32.dp, top = 8.dp, bottom = 6.dp)
                         )
                         LazyRow(
+                            state = rs("top"),
                             contentPadding = PaddingValues(horizontal = 32.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             itemsIndexed(top) { idx, it ->
                                 Row(verticalAlignment = Alignment.Bottom) {
                                     Text("${idx + 1}", fontSize = 72.sp, fontWeight = FontWeight.Black, color = Color(0xFF55557A))
-                                    Poster(it, 2f / 3f, false, onFocus, w = ROW_W) { onOpen(it) }
+                                    Poster(it, 2f / 3f, false, { i -> onFocus(i); saveFocus("top", i.id) }, w = ROW_W, focusMe = fm("top", it.id)) {
+                                        saveFocus("top", it.id); onOpen(it)
+                                    }
                                 }
                             }
                         }
@@ -846,15 +965,22 @@ fun BrowseHome(
                         shelf.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TXT,
                         modifier = Modifier.padding(start = 32.dp, top = 8.dp, bottom = 6.dp)
                     )
+                    val rk = "row:${shelf.title}"
                     LazyRow(
+                        state = rs(rk),
                         contentPadding = PaddingValues(horizontal = 32.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         item {
-                            SeeAllCard(whole.size, ROW_W) { onSeeAll(shelf.title, whole) }
+                            SeeAllCard(whole.size, ROW_W, fm(rk, "__all__")) {
+                                saveFocus(rk, "__all__")
+                                onSeeAll(shelf.title, whole)
+                            }
                         }
                         items(shelf.items) { it ->
-                            Poster(it, 2f / 3f, false, onFocus, w = ROW_W) { onOpen(it) }
+                            Poster(it, 2f / 3f, false, { i -> onFocus(i); saveFocus(rk, i.id) }, w = ROW_W, focusMe = fm(rk, it.id)) {
+                                saveFocus(rk, it.id); onOpen(it)
+                            }
                         }
                     }
                 }
@@ -871,10 +997,11 @@ fun ShelfBlock(onFocused: () -> Unit, content: @Composable ColumnScope.() -> Uni
 
 /** Première tuile de chaque rangée : ouvre la catégorie complète (on scrolle à droite pour parcourir, OK pour tout voir). */
 @Composable
-fun SeeAllCard(total: Int, w: Dp, onClick: () -> Unit) {
+fun SeeAllCard(total: Int, w: Dp, focusMe: FocusRequester? = null, onClick: () -> Unit) {
     var f by remember { mutableStateOf(false) }
     Box(
         Modifier.padding(3.dp).width(w - 6.dp).aspectRatio(2f / 3f)
+            .then(if (focusMe != null) Modifier.focusRequester(focusMe) else Modifier)
             .onFocusChanged { f = it.isFocused }
             .clip(RoundedCornerShape(10.dp))
             .background(if (f) Color(0x66FFFFFF) else Color(0x22FFFFFF))
@@ -895,10 +1022,23 @@ fun SeeAllCard(total: Int, w: Dp, onClick: () -> Unit) {
 
 /** Tous les titres d'une catégorie, en grille. Retour = revient aux rangées. */
 @Composable
-fun CollectionGrid(title: String, list: List<Item>, onOpen: (Item) -> Unit, onBack: () -> Unit) {
+fun CollectionGrid(title: String, list: List<Item>, posKey: String, onOpen: (Item) -> Unit, onBack: () -> Unit) {
     val first = remember { FocusRequester() }
     var bf by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { try { first.requestFocus() } catch (e: Exception) { /* ignoré */ } }
+    // retour d'une fiche : on retrouve la grille là où elle était, avec le focus sur l'affiche ouverte
+    val savedPos = remember(posKey) { gridPos[posKey] }
+    val gridState = rememberLazyGridState(savedPos?.index ?: 0, savedPos?.offset ?: 0)
+    val restoreFr = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        if (savedPos != null && savedPos.itemId.isNotEmpty()) {
+            delay(150)
+            try { restoreFr.requestFocus() } catch (e: Exception) {
+                try { first.requestFocus() } catch (e2: Exception) { /* ignoré */ }
+            }
+        } else {
+            try { first.requestFocus() } catch (e: Exception) { /* ignoré */ }
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 10.dp),
@@ -923,17 +1063,24 @@ fun CollectionGrid(title: String, list: List<Item>, onOpen: (Item) -> Unit, onBa
             contentPadding = PaddingValues(horizontal = 32.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
+            state = gridState,
             modifier = Modifier.fillMaxSize()
         ) {
             itemsIndexed(list) { _, it ->
-                Poster(it, 2f / 3f, false, {}) { onOpen(it) }
+                Poster(it, 2f / 3f, false, {}, focusMe = if (savedPos?.itemId == it.id) restoreFr else null) {
+                    val gp = gridPos.getOrPut(posKey) { GridPos() }
+                    gp.index = gridState.firstVisibleItemIndex
+                    gp.offset = gridState.firstVisibleItemScrollOffset
+                    gp.itemId = it.id
+                    onOpen(it)
+                }
             }
         }
     }
 }
 
 @Composable
-fun Poster(item: Item, ratio: Float, fit: Boolean, onFocus: (Item) -> Unit, progress: Float = -1f, w: Dp = 124.dp, onClick: () -> Unit) {
+fun Poster(item: Item, ratio: Float, fit: Boolean, onFocus: (Item) -> Unit, progress: Float = -1f, w: Dp = 124.dp, focusMe: FocusRequester? = null, onClick: () -> Unit) {
     var f by remember { mutableStateOf(false) }
     val perf = LocalPerf.current
     val sc = animateFloatAsState(if (f && !perf) 1.1f else 1f, tween(180), label = "scale")
@@ -945,6 +1092,7 @@ fun Poster(item: Item, ratio: Float, fit: Boolean, onFocus: (Item) -> Unit, prog
     }
     Box(
         Modifier.width(w).graphicsLayer { scaleX = sc.value; scaleY = sc.value }
+            .then(if (focusMe != null) Modifier.focusRequester(focusMe) else Modifier)
             .onFocusChanged { f = it.isFocused; if (it.isFocused) onFocus(item) }
             .border(3.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
@@ -1656,16 +1804,38 @@ fun AddToPlaylistDialog(repo: Repo, item: Item, onDone: () -> Unit) {
 // ---------------------------------------------------------------- Recherche
 @Composable
 fun SearchScreen(repo: Repo, open: (String, Item, List<Item>, Int) -> Unit) {
-    var q by remember { mutableStateOf("") }
-    var sel by remember { mutableStateOf("vod") }
+    // true seulement si on revient d'une fiche ouverte depuis la recherche ; sinon on repart d'une recherche vide
+    val restore = remember { val r = searchBack; searchBack = false; r }
+    var q by remember { mutableStateOf(if (restore) lastSearchQ else "") }
+    var sel by remember { mutableStateOf(if (restore) lastSearchSel else "vod") }
     val fr = remember { FocusRequester() }
+    val restoreFr = remember { FocusRequester() }
+    val savedS = remember { if (restore) searchPos else null }
     val focus = LocalFocusManager.current
-    LaunchedEffect(Unit) { fr.requestFocus() }
+    LaunchedEffect(Unit) {
+        if (savedS != null && savedS.itemId.isNotEmpty()) {
+            delay(150)
+            try { restoreFr.requestFocus() } catch (e: Exception) {
+                try { fr.requestFocus() } catch (e2: Exception) { /* ignoré */ }
+            }
+        } else {
+            try { fr.requestFocus() } catch (e: Exception) { /* ignoré */ }
+        }
+    }
     // Recherche en direct : à chaque lettre, sans délai
     var res by remember {
-        mutableStateOf(Triple<List<Item>, List<Item>, List<Item>>(emptyList(), emptyList(), emptyList()))
+        mutableStateOf(
+            (if (restore) lastSearchRes else null)
+                ?: Triple<List<Item>, List<Item>, List<Item>>(emptyList(), emptyList(), emptyList())
+        )
     }
-    LaunchedEffect(q) { res = repo.search(q) }
+    LaunchedEffect(q) {
+        res = repo.search(q)
+        lastSearchRes = res
+        lastSearchQ = q
+    }
+    LaunchedEffect(sel) { lastSearchSel = sel }
+    val gridState = rememberLazyGridState(savedS?.index ?: 0, savedS?.offset ?: 0)
     val lists = mapOf("live" to res.first, "vod" to res.second, "series" to res.third)
     LaunchedEffect(res) {
         if (lists[sel].isNullOrEmpty()) {
@@ -1710,10 +1880,18 @@ fun SearchScreen(repo: Repo, open: (String, Item, List<Item>, Int) -> Unit) {
             contentPadding = PaddingValues(horizontal = 32.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
+            state = gridState,
             modifier = Modifier.fillMaxSize()
         ) {
             itemsIndexed(cur) { idx, it ->
-                Poster(it, if (sel == "live") 1f else 2f / 3f, sel == "live", {}) { open(sel, it, cur, idx) }
+                Poster(
+                    it, if (sel == "live") 1f else 2f / 3f, sel == "live", {},
+                    focusMe = if (savedS?.itemId == it.id) restoreFr else null
+                ) {
+                    searchBack = true
+                    searchPos = SearchPos(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset, it.id)
+                    open(sel, it, cur, idx)
+                }
             }
         }
     }
@@ -1804,14 +1982,41 @@ fun SettingsScreen(repo: Repo, scope: CoroutineScope, changeAccount: (String, St
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             opts.forEach { (d, l) -> Pill(l, repo.freqContent == d) { repo.updateFreqContent(d) } }
         }
-        ActionButton("Mettre à jour maintenant", false) { scope.launch { repo.refreshContent(true) } }
+        ActionButton(if (repo.syncing) "Mise à jour en cours…" else "Mettre à jour maintenant", false) {
+            if (!repo.syncing) scope.launch { repo.refreshContent(true) }
+        }
+        if (repo.syncing) {
+            var secs by remember { mutableStateOf(0L) }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    secs = (System.currentTimeMillis() - repo.syncStartedAt) / 1000
+                    delay(1000)
+                }
+            }
+            LinearProgressIndicator(color = ACCENT, modifier = Modifier.fillMaxWidth(0.6f))
+            val pct = if (repo.syncSteps > 0) (maxOf(repo.syncStep - 1, 0) * 100 / repo.syncSteps) else 0
+            Text(
+                (if (repo.syncSteps > 0) "Étape ${repo.syncStep}/${repo.syncSteps} ($pct %) — " else "") + repo.syncLabel + "   ·   $secs s",
+                fontSize = 13.sp, color = ACCENT
+            )
+        } else if (repo.syncDone) {
+            Text("✓ Mise à jour terminée", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF3DD68C))
+        }
         Spacer(Modifier.height(8.dp))
         Text("Guide TV (programmes)", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = TXT)
         Text("Dernière mise à jour : ${fmtDate(repo.lastEpgTs)}", fontSize = 13.sp, color = MUTED)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             opts.forEach { (d, l) -> Pill(l, repo.freqEpg == d) { repo.updateFreqEpg(d) } }
         }
-        ActionButton("Mettre à jour le guide maintenant", false) { scope.launch { repo.syncEpg() } }
+        ActionButton(if (repo.epgSyncing) "Mise à jour du guide en cours…" else "Mettre à jour le guide maintenant", false) {
+            if (!repo.epgSyncing) scope.launch { repo.syncEpg() }
+        }
+        if (repo.epgSyncing) {
+            LinearProgressIndicator(color = ACCENT, modifier = Modifier.fillMaxWidth(0.6f))
+            Text("Téléchargement du guide TV… (peut durer 1 à 2 minutes)", fontSize = 13.sp, color = ACCENT)
+        } else if (repo.epgDone) {
+            Text("✓ Guide TV mis à jour", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF3DD68C))
+        }
         Text(
             "Les mises à jour se font à l'ouverture de l'appli, quand le délai choisi est dépassé.",
             fontSize = 12.sp, color = MUTED
@@ -1846,6 +2051,12 @@ fun SettingsScreen(repo: Repo, scope: CoroutineScope, changeAccount: (String, St
                 repo.updateAutoBoost(!repo.autoBoost)
             }
             Pill((if (repo.perf) "✓ " else "✕ ") + "Mode performance", repo.perf) { repo.updatePerf(!repo.perf) }
+            Pill((if (repo.heroBackdrop) "✓ " else "✕ ") + "Grande image de fond (Films / Séries)", repo.heroBackdrop) {
+                repo.updateHeroBackdrop(!repo.heroBackdrop)
+            }
+            Pill("Tampon de lecture : " + listOf("Normal", "Grand", "Maximum")[repo.bufferMode.coerceIn(0, 2)], repo.bufferMode > 0) {
+                repo.updateBufferMode((repo.bufferMode + 1) % 3)
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Pill((if (repo.autoNext) "✓ " else "✕ ") + "Lecture automatique (épisode ou film suivant)", repo.autoNext) {

@@ -113,6 +113,27 @@ class Repo(private val ctx: Context, val api: Xtream) {
 
     val data = mutableStateMapOf<String, Data>()
     var status by mutableStateOf("")
+
+    // suivi de la mise à jour manuelle (affiché dans Réglages)
+    var syncing by mutableStateOf(false)
+        private set
+    var syncStep by mutableStateOf(0)
+        private set
+    var syncSteps by mutableStateOf(0)
+        private set
+    var syncLabel by mutableStateOf("")
+        private set
+    var syncStartedAt = 0L
+        private set
+    var syncDone by mutableStateOf(false)
+        private set
+    /** La dernière mise à jour a échoué (réseau pas encore prêt au réveil de la TV, serveur indisponible…) : elle sera retentée. */
+    var syncFailed = false
+        private set
+    var epgSyncing by mutableStateOf(false)
+        private set
+    var epgDone by mutableStateOf(false)
+        private set
     var epgVersion by mutableStateOf(0)
 
     var freqContent by mutableStateOf(prefs.getInt("freq_content", 1))
@@ -147,8 +168,14 @@ class Repo(private val ctx: Context, val api: Xtream) {
     fun updateAutoNext(b: Boolean) { autoNext = b; prefs.edit().putBoolean("auto_next", b).apply(); touch("settings") }
 
     var pcmAudio by mutableStateOf(prefs.getBoolean("pcm_audio", false))
+    /** Tampon de lecture des films / séries : 0 = normal, 1 = grand, 2 = maximum (moins de coupures, plus de mémoire). */
+    var bufferMode by mutableStateOf(prefs.getInt("buffer_mode", 0))
+    /** Grande image de fond (haut des écrans Films / Séries). Désactivable : plus aucune grande image, quoi qu'il arrive. */
+    var heroBackdrop by mutableStateOf(prefs.getBoolean("hero_backdrop", true))
         private set
 
+    fun updateHeroBackdrop(b: Boolean) { heroBackdrop = b; prefs.edit().putBoolean("hero_backdrop", b).apply() }
+    fun updateBufferMode(m: Int) { bufferMode = m; prefs.edit().putInt("buffer_mode", m).apply() }
     fun updatePcmAudio(b: Boolean) { pcmAudio = b; prefs.edit().putBoolean("pcm_audio", b).apply() }
 
     var preview by mutableStateOf(prefs.getBoolean("preview", true))
@@ -367,16 +394,23 @@ class Repo(private val ctx: Context, val api: Xtream) {
     private fun daysSince(ms: Long): Long = dayNum(System.currentTimeMillis()) - dayNum(ms)
 
     // ---------------- synchronisation du contenu ----------------
-    private suspend fun sync(kind: String) {
-        status = "Mise à jour : " + when (kind) { "live" -> "chaînes TV"; "vod" -> "films"; else -> "séries" } + "…"
+    private fun kindName(kind: String) = when (kind) { "live" -> "Chaînes TV"; "vod" -> "Films"; else -> "Séries" }
+
+    private suspend fun sync(kind: String): Data {
+        val nm = kindName(kind)
+        status = "Mise à jour" + (if (syncSteps > 1) " ($syncStep/$syncSteps)" else "") + " : " + when (kind) { "live" -> "chaînes TV"; "vod" -> "films"; else -> "séries" } + "…"
+        syncLabel = "$nm : récupération des catégories…"
         val d = withContext(Dispatchers.IO) {
             val cats = api.cats(kind)
+            syncLabel = "$nm : récupération de la liste des titres (peut durer 1 à 2 minutes)…"
             val raw = api.items(kind)
+            syncLabel = "$nm : ${raw.size} titres reçus, traitement…"
             val names = cats.associate { it.id to it.name }
             val items = if (kind == "live") raw else raw.map {
                 val (l, n) = Lang.detect(it.name, names[it.cat] ?: "")
                 it.copy(name = n, lang = l)
             }
+            syncLabel = "$nm : enregistrement…"
             save(kind, cats, items)
             val bd = buildData(cats, items)
             saveHome(kind, bd)
@@ -385,26 +419,50 @@ class Repo(private val ctx: Context, val api: Xtream) {
         data[kind] = d
         full.add(kind)
         prefs.edit().putLong("sync_$kind", System.currentTimeMillis()).apply()
+        return d
+    }
+
+    /** Mise à jour automatique ratée (pas de réseau au réveil de la TV…) : on retente après 30 s, 1 min puis 2 min. */
+    suspend fun retrySync() {
+        var wait = 30_000L
+        repeat(3) {
+            delay(wait)
+            wait *= 2
+            if (!syncFailed) return
+            refreshContent(false)
+            if (!syncFailed) return
+        }
     }
 
     suspend fun refreshContent(force: Boolean) {
         if (busy) return
         busy = true
+        syncing = true
+        syncDone = false
+        syncStartedAt = System.currentTimeMillis()
+        syncStep = 0
+        syncSteps = 0
+        syncLabel = "Préparation…"
         var err: String? = null
+        var ran = false
         try {
-            for (k in listOf("vod", "series", "live")) {
+            val kinds = listOf("vod", "series", "live")
+            val todo = kinds.filter { k -> data[k] == null || force || daysSince(prefs.getLong("sync_$k", 0L)) >= freqContent }
+            syncSteps = todo.size
+            var done = 0
+            for (k in kinds) {
                 waitWhilePlaying()
-                val last = prefs.getLong("sync_$k", 0L)
-                val due = data[k] == null || force || daysSince(last) >= freqContent
-                if (due) {
-                    try {
-                        sync(k)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Throwable) {
-                        err = "Erreur : ${e.javaClass.simpleName} ${e.message ?: ""}"
-                    }
+                if (k !in todo) continue
+                syncStep = done + 1
+                try {
+                    sync(k)
+                    ran = true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    err = "Erreur : ${e.javaClass.simpleName} ${e.message ?: ""}"
                 }
+                done++
             }
             if (err == null) {
                 val now = System.currentTimeMillis()
@@ -413,7 +471,15 @@ class Repo(private val ctx: Context, val api: Xtream) {
             }
         } finally {
             busy = false
+            syncing = false
+            syncFailed = err != null
             status = err ?: ""
+        }
+        // mise à jour lancée à la main : on affiche « terminé » quelques secondes
+        if (force && ran && err == null) {
+            syncDone = true
+            delay(6000)
+            syncDone = false
         }
     }
 
@@ -490,8 +556,11 @@ class Repo(private val ctx: Context, val api: Xtream) {
 
     suspend fun syncEpg() {
         if (busyEpg) return
-        val live = data["live"] ?: return
+        val live = data["live"]
+        if (live == null) return
         busyEpg = true
+        epgSyncing = true
+        epgDone = false
         status = "Mise à jour du guide TV…"
         try {
             val wanted = live.all.mapNotNullTo(HashSet<String>()) { it.epgId.ifBlank { null } }
@@ -503,6 +572,7 @@ class Repo(private val ctx: Context, val api: Xtream) {
             prefs.edit().putLong("epg_ts", now).apply()
             lastEpgTs = now
             status = ""
+            epgDone = true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -511,6 +581,11 @@ class Repo(private val ctx: Context, val api: Xtream) {
             status = ""
         } finally {
             busyEpg = false
+            epgSyncing = false
+        }
+        if (epgDone) {
+            delay(6000)
+            epgDone = false
         }
     }
 
@@ -621,8 +696,14 @@ class Repo(private val ctx: Context, val api: Xtream) {
 
     fun isCatHidden(kind: String, id: String): Boolean = hiddenCats.containsKey("$kind:$id")
 
+    /** Y a-t-il au moins une catégorie ou un élément masqué ? (sinon rien à filtrer) */
+    fun hasHidden(): Boolean = setI.isNotEmpty() || setC.isNotEmpty()
+
     private fun isHidden(kind: String, i: Item): Boolean =
         setI.contains("$kind:${i.id}") || setC.contains("$kind:${i.cat}")
+
+    /** Cet élément est-il masqué (lui-même ou sa catégorie) ? */
+    fun isHiddenItem(kind: String, i: Item): Boolean = isHidden(kind, i)
 
     /** Données sans les catégories ni les éléments masqués. */
     fun visible(kind: String, d: Data): Data {

@@ -69,6 +69,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil.load
@@ -197,13 +198,22 @@ class PlayerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val url = intent.getStringExtra("url") ?: run { finish(); return }
+        val url0 = intent.getStringExtra("url") ?: run { finish(); return }
         Zap.playing = true
         live = intent.getBooleanExtra("live", false)
         titleX = intent.getStringExtra("title") ?: ""
         imgX = intent.getStringExtra("img")
         kindX = intent.getStringExtra("kind") ?: "vod"
-        val startMs = intent.getLongExtra("start", 0L)
+        // Écran recréé par le système (retour au menu de la TV, mémoire libérée) : on reprend le film / l'épisode EN COURS
+        // à la seconde où on en était, au lieu de repartir du début
+        val sis = savedInstanceState
+        val rsUrl = if (!live) sis?.getString("rs_url") else null
+        val url = rsUrl ?: url0
+        if (rsUrl != null && sis != null) {
+            titleX = sis.getString("rs_title") ?: titleX
+            imgX = sis.getString("rs_img") ?: imgX
+        }
+        val startMs = if (rsUrl != null && sis != null) sis.getLong("rs_pos") else intent.getLongExtra("start", 0L)
 
         // Plein écran depuis l'aperçu : on reprend le MÊME lecteur, sans couper la chaîne
         val handoffId = intent.getStringExtra("handoffId")
@@ -380,9 +390,21 @@ class PlayerActivity : ComponentActivity() {
         val perf = Zap.repo?.perf == true
         val lb = DefaultLoadControl.Builder()
         // Mode performance : tampon plus court = moins de mémoire, plus de marge pour l'interface
-        if (perf) lb.setBufferDurationsMs(15_000, 50_000, 2_000, 4_000)
-        else lb.setBufferDurationsMs(30_000, 120_000, 2_500, 5_000)
-        if (perf || Booster.isLowRam(this)) lb.setTargetBufferBytes(48 * 1024 * 1024)
+        // Réglages > « Tampon de lecture » : grand / maximum = plus d'avance chargée = moins de coupures quand le serveur ralentit (films / séries seulement)
+        val bm = if (live) 0 else (Zap.repo?.bufferMode ?: 0)
+        if (bm == 1) {
+            lb.setBufferDurationsMs(40_000, 150_000, 2_500, 5_000)
+            lb.setTargetBufferBytes(96 * 1024 * 1024)
+            lb.setPrioritizeTimeOverSizeThresholds(true)
+        } else if (bm == 2) {
+            lb.setBufferDurationsMs(60_000, 240_000, 2_500, 5_000)
+            lb.setTargetBufferBytes(150 * 1024 * 1024)
+            lb.setPrioritizeTimeOverSizeThresholds(true)
+        } else {
+            if (perf) lb.setBufferDurationsMs(15_000, 50_000, 2_000, 4_000)
+            else lb.setBufferDurationsMs(30_000, 120_000, 2_500, 5_000)
+            if (perf || Booster.isLowRam(this)) lb.setTargetBufferBytes(48 * 1024 * 1024)
+        }
         val p = ExoPlayer.Builder(this, makeRenderers(this, Zap.repo?.pcmAudio == true || forcedPcm))
             .setLoadControl(lb.build())
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http))
@@ -509,7 +531,8 @@ class PlayerActivity : ComponentActivity() {
             curUrl = alt
             triedUrls.add(alt)
             if (p === Preview.player) Preview.url = alt
-            p.setMediaItem(MediaItem.fromUri(alt))
+            val keepPos = if (live) 0L else p.currentPosition
+            if (keepPos > 0L) p.setMediaItem(MediaItem.fromUri(alt), keepPos) else p.setMediaItem(MediaItem.fromUri(alt))
             p.prepare()
             p.play()
             return
@@ -1042,6 +1065,38 @@ class PlayerActivity : ComponentActivity() {
         out.addAll(playbackEntries())
         out.addAll(audioEntries())
         out.addAll(subtitleEntries())
+        out.addAll(diagEntries())
+        return out
+    }
+
+    /** Diagnostic : d'où viennent les saccades (réseau / serveur trop lent, ou TV qui n'arrive pas à décoder). */
+    private fun diagEntries(): List<MenuEntry> {
+        val p = exo ?: return emptyList()
+        val out = ArrayList<MenuEntry>()
+        out.add(MenuEntry.Header("Diagnostic (OK sur une ligne pour actualiser)"))
+        val vf = p.videoFormat
+        val vbr = if (vf != null && vf.bitrate > 0) vf.bitrate.toLong() else 0L
+        val vtxt = if (vf == null) "–" else {
+            val res = if (vf.width > 0) " ${vf.width}×${vf.height}" else ""
+            val br = if (vbr > 0) " · " + "%.1f".format(vbr / 1_000_000f) + " Mb/s" else ""
+            (codecName(vf.sampleMimeType) + res + br).trim()
+        }
+        val bw = DefaultBandwidthMeter.getSingletonInstance(this).bitrateEstimate
+        val net = if (bw > 0) "%.1f".format(bw / 1_000_000f) + " Mb/s" else "mesure en cours"
+        val ahead = (p.bufferedPosition - p.currentPosition).coerceAtLeast(0L) / 1000L
+        val counters = p.videoDecoderCounters
+        counters?.ensureUpdated()
+        val lost = if (counters != null) counters.droppedBufferCount + counters.skippedOutputBufferCount else 0
+        val verdict = when {
+            bw > 0 && vbr > 0 && bw < vbr * 1.25 -> "⚠ le réseau / le serveur est trop lent pour cette vidéo"
+            lost > 60 -> "⚠ la TV a du mal à décoder cette vidéo"
+            else -> "rien d'anormal pour l'instant"
+        }
+        out.add(MenuEntry.Row("Vidéo : $vtxt", "", false) { refreshMenu() })
+        out.add(MenuEntry.Row("Débit mesuré du serveur : $net", "", false) { refreshMenu() })
+        out.add(MenuEntry.Row("Avance en mémoire : $ahead s", "", false) { refreshMenu() })
+        out.add(MenuEntry.Row("Images perdues : $lost", "", false) { refreshMenu() })
+        out.add(MenuEntry.Row("Verdict : $verdict", "", false) { refreshMenu() })
         return out
     }
 
@@ -1205,6 +1260,16 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         return super.dispatchKeyEvent(e)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val p = exo ?: return
+        if (live) return
+        outState.putString("rs_url", baseUrl.ifBlank { curUrl })
+        outState.putString("rs_title", titleX)
+        outState.putString("rs_img", imgX)
+        outState.putLong("rs_pos", p.currentPosition)
     }
 
     override fun onStart() {

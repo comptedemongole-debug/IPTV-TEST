@@ -1,0 +1,137 @@
+APPLI IPTV (Android TV / Google TV) - Xtream - version 2 (nouvelle interface)
+
+Nouveautes : barre en pilule TV / Guide / Films / Series, grande banniere du film en cours,
+rangees par genre (Recemment ajoutes, Action...), guide des programmes, recherche.
+
+1) Android Studio : File > Open > dossier IPTV, attendre la synchro Gradle.
+2) Build > Build APK(s) -> app/build/outputs/apk/debug/app-debug.apk
+3) TCL : Parametres > Systeme > A propos > 7 clics sur "Build", autoriser les sources inconnues.
+4) Copie l'APK sur la TV (cle USB / Send Files to TV) et installe-le PAR-DESSUS l'ancienne version
+   (ou : adb install -r app-debug.apk). Tes identifiants Xtream restent memorises.
+
+MISES A JOUR
+L'APK est signe avec une cle fixe (app/debug.keystore) : chaque nouvelle version s'installe
+par-dessus l'ancienne sans rien perdre. Garde le depot GitHub en PRIVE.
+Pour mettre a jour : remplace les fichiers modifies dans le depot GitHub -> l'APK se refait
+tout seul (onglet Actions) -> telecharge-le -> installe-le sur la TV.
+
+INSTALLER AVEC DOWNLOADER (sur la TV)
+Le depot doit etre PUBLIC. A chaque build, l'APK est publie dans l'onglet "Releases" du depot.
+Dans Downloader, tape ce lien (remplace TONPSEUDO et TONDEPOT) :
+https://github.com/TONPSEUDO/TONDEPOT/releases/latest/download/app-debug.apk
+Le lien reste le meme a chaque mise a jour : il donne toujours la derniere version.
+
+VERSION 1.2 : synchronisation unique puis navigation instantanee (cache sur la TV), vraie interface TV
+(categories / chaines / guide), recherche separee TV-Films-Series, pastille de langue sur les films,
+reglages de mise a jour (chaque jour / 3 jours / semaine / mois) pour le contenu et le guide TV.
+
+
+=== Version 3.4 ===
+- Recherche : comportement d'origine conservé (tous les résultats, toutes catégories, aucun filtrage ni doublon masqué).
+- Pastilles en bas à gauche des affiches : 720p / 1080p / 4K et Dolby Vision / HDR / HDR10+ (uniquement si écrit dans le titre).
+- Comparateur de versions supprimé.
+- Lecteur anti-coupure : reconnexion progressive bornée, détection des blocages, message clair si échec, reprise au retour du réseau.
+- Chromecast : décodeur audio logiciel (AC3/E-AC3/DTS…) en dernier recours, menu des pistes audio complet.
+- Performances : cache EPG / fiches, images allégées, loader d'images réglé, mode Performance étendu (tampon vidéo court).
+- Rafraîchissement de la playlist une fois par jour, au premier démarrage de la journée.
+- « Libérer la mémoire » ne ferme plus les autres applis (il libère uniquement les caches de Kinéo).
+- Message de démarrage retiré.
+- Lecteur : menu Prog > « Lecture » (vitesse 0,75× à 2×, passer l'intro +90 s, minuteur de sommeil 30/60/90 min) et « Sous-titres » (piste + taille).
+- Films / séries : touches ← / → = −10 s / +10 s quand les commandes sont cachées.
+- Chaînes TV : taper le numéro de la chaîne à la télécommande (OK pour valider tout de suite).
+- Accueil Films / Séries : rangée « Continuer à regarder » (reprises synchronisées entre appareils quand la synchro fonctionne).
+
+=== Version 3.5 ===
+- Onglet TV refait façon Free TV : catégories en pastilles en haut, liste de chaînes en cartes avec logo, programme en cours et barre de progression.
+- Nouvelle catégorie « Récemment regardées » (30 dernières chaînes, en premier dans la barre du haut).
+- Barre de recherche visible dans l'en-tête (chaînes, films, séries).
+- Films/Séries : affichage Netflix d origine (bannière fixe en haut : fond, synopsis, durée, acteurs ; affiches 124 dp), titres de catégories lisibles, tuile « Voir toute la collection » au début de chaque rangée (toute la catégorie en grille).
+- Recherche : les films et séries des catégories masquées (ou masqués un par un) n'apparaissent plus. Les chaînes TV restent toutes trouvables.
+- Synchro : un code court de 6 caractères PAR APPAREIL (Réglages > Synchronisation) ; on saisit le code d un appareil sur un autre pour les lier ; requêtes réseau plus « navigateur » (erreur jsonblob 403).
+
+
+=== Version 3.4.1 ===
+- Films / Séries : catalogue plus dense. Affiches de 108 dp (au lieu de 124) pour voir plus de titres par rangée.
+- Bannière complète (image, infos, synopsis, boutons) en haut de page ; quand on descend dans les rangées elle se réduit (même image et mêmes infos, synopsis sur 2 lignes, sans boutons) pour afficher 2 rangées complètes.
+
+=== Version 3.4.2 ===
+- Lecteur (films, séries, chaînes) : le menu « Prog » ne contient plus que la liste (épisodes de la série avec leurs titres, chaînes, films de la catégorie / playlist) et s'ouvre sur l'élément en cours.
+- Nouvelle roue crantée en haut à droite : vitesse, passer l'intro, minuteur de sommeil, piste audio, sous-titres (piste + taille). Touche « Réglages » de la télécommande = même menu.
+
+=== Version 3.4.3 ===
+- Menu Prog des séries : les titres d'épisodes de TOUTES les saisons viennent de TMDB (avant, seule la saison ouverte sur la fiche les avait). Les saisons TMDB déjà chargées sont mises en cache.
+
+=== Version 3.4.4 ===
+- Flèches ← → pendant un film / épisode : sauts de 10 s sans afficher les commandes (on peut spammer ; 30 s puis 60 s si on enchaîne).
+- Séries : bouton « Passer l'intro » (↓ pour le sélectionner, OK pour sauter) au début de l'épisode.
+- Séries : carte « épisode suivant » en bas à droite 15 s avant la fin (image + titre TMDB). OK = lancer tout de suite, Retour = annuler. Compte à rebours si « Lecture automatique » est activée.
+- Vitesse : réappliquée à chaque lecture + message « Vitesse : x ».
+
+=== Version 3.4.5 ===
+- Onglet Masqués : textes inutiles retirés (champ « Rechercher une catégorie » tout simple, titres raccourcis, plus de texte d'aide quand la liste est vide).
+
+=== Version 3.4.6 ===
+- Menu Prog des séries : rangée de saisons en haut (← → pour changer, OK pour afficher), puis les épisodes de la saison choisie en dessous. Retour remonte sur les saisons, un second Retour ferme le menu.
+
+=== Version 3.4.7 ===
+- Films / séries : ← → sautent TOUJOURS (même si les commandes du lecteur sont affichées), sans les réveiller ; spam possible. Les commandes restent affichées 3 s au lieu de 8 s.
+
+=== Version 3.4.8 ===
+- ← et → ne réveillent plus jamais le lecteur (films, séries et direct). Seuls ↑ et ↓ affichent les commandes.
+
+=== Version 3.5.0 ===
+- NOUVEAU : Multi-vue (onglet TV > bouton « Multi-vue » du panneau de droite). 2 ou 4 chaînes en même temps ; le son suit le cadre blanc.
+  ← ↑ ↓ → : choisir la fenêtre · OK : changer de chaîne (catégories puis chaînes) · OK long : plein écran · MENU ou OK > « Afficher 2 / 4 fenêtres » · Retour : quitter.
+  Chaque fenêtre = une connexion chez le fournisseur : l'appli lit le nombre de connexions de l'abonnement (1 = refus avec message, 2-3 = 2 fenêtres, 4+ = 4 fenêtres).
+  Définition plafonnée (720p pour 2 fenêtres, 540p pour 4), tampons courts, un seul son décodé.
+- Performances : build « release » (non debug, profils de démarrage Compose actifs), affiches en RGB565 (moitié moins de mémoire).
+  Le fichier publié garde le nom app-debug.apk : ton lien Downloader ne change pas. Si le build release échoue, le workflow retombe sur le debug.
+
+=== Version 3.5.1 ===
+- Vitesse (films / séries) réparée sur les TV où le son part en « passthrough » (AC3 / E-AC3 / DTS) : au 1er changement de vitesse, le lecteur bascule en décodage du son (position, piste audio et sous-titres conservés).
+- Lecteur : la roue crantée intégrée en bas à droite est retirée (celle du haut à droite suffit). Le bouton « Passer l'intro » est supprimé (la ligne « Passer l'intro (+90 s) » reste dans la roue ⚙).
+- Séries : coche verte ✓ à côté des épisodes vus (90 % ou plus), dans la fiche de la série et dans le menu Prog. Les épisodes vus avant cette version n'ont pas de coche.
+- Réglages > Compte IPTV > « Modifier les identifiants » : change serveur / identifiant / mot de passe sans déconnexion, après vérification. Catégories, masqués, favoris, playlists, reprises et coches sont conservés.
+
+=== Version 3.5.2 ===
+- Réglages > « Mise à jour de l'appli » : « Rechercher une mise à jour » lit la dernière release de ton GitHub, puis « Télécharger et installer » lance l'installation, sans Downloader.
+  Le workflow écrit le nom de ton dépôt dans l'appli (assets/update_repo.txt) et le versionCode dans la release : rien à configurer. Le dépôt doit être public.
+  La toute première installation de la 3.5.2 se fait comme d'habitude (Downloader) ; les suivantes peuvent se faire depuis l'appli.
+  Au premier lancement, Android demande d'autoriser Kinéo à installer des applications.
+
+=== Version 3.5.3 ===
+- Clé TMDB par défaut : crée un secret GitHub nommé TMDB_KEY (dépôt > Settings > Secrets and variables > Actions > New repository secret). Le workflow l'écrit dans l'appli à chaque build, sans qu'elle apparaisse dans le code public.
+  Une clé saisie dans Réglages sur la TV reste prioritaire.
+
+=== Version 3.5.4 ===
+- Films / Séries : après une fiche ou une collection, Retour te remet exactement où tu étais (même rangée, même affiche, même position horizontale) au lieu de tout en haut.
+  Dans une collection (« Voir toute la collection »), la grille retrouve sa position et le focus revient sur l'affiche ouverte. En quittant la collection avec Retour, tu retrouves la rangée et la tuile d'où tu venais.
+
+=== Version 3.5.5 ===
+- Lecteur : si tu reviens du menu de la TV et que le système avait recréé l'écran, le film / l'épisode reprend à la seconde où tu en étais (avant : retour au début). L'appli garde aussi ses écrans après un long passage sur le menu de la TV.
+- Recherche : après avoir ouvert une fiche et fait Retour, tu retrouves ta recherche (texte, résultats, position, affiche ouverte) au lieu d'une page vide. En changeant d'onglet, la recherche repart de zéro comme avant.
+
+=== Version 3.5.6 ===
+- Films / Séries : la grande affiche du haut et le Top 10 ne viennent plus jamais d'une catégorie masquée. Avant, l'écran affichait un instant les données non filtrées au premier affichage de l'onglet, et la grande affiche choisie à ce moment-là restait.
+
+=== Version 3.5.7 ===
+- Films / Séries : la grande affiche de départ est choisie parmi les éléments NON masqués uniquement (contrôle direct, en plus du filtrage). Les données filtrées de Films et Séries sont préparées en arrière-plan dès le chargement : l'onglet s'ouvre tout de suite avec les bonnes affiches, sans écran de chargement.
+
+=== Version 3.5.8 / 3.5.9 ===
+- Réglages > « Mettre à jour maintenant » : avancement visible (barre animée, étape x/y avec pourcentage, ce qui est en cours, temps écoulé) puis « ✓ Mise à jour terminée ». Pas de bilan titre par titre.
+  Si une mise à jour est déjà en cours, le bouton le dit au lieu de ne rien faire. Même principe pour « Mettre à jour le guide maintenant ».
+
+=== Version 3.5.10 ===
+- Films / Séries : garde-fou supplémentaire sur la grande image de fond et la bannière : un élément masqué (ou dont la catégorie est masquée) n'est jamais affiché, même si l'écran l'avait gardé en mémoire.
+- Réglages : nouvel interrupteur « Grande image de fond (Films / Séries) ». Coupé = plus aucune grande image en haut, quoi qu'il arrive.
+
+=== Version 3.5.11 ===
+- Lecteur, roue ⚙ : nouveau bloc « Diagnostic » (vidéo / débit mesuré du serveur / avance en mémoire / images perdues / verdict) pour savoir si les saccades viennent du réseau ou serveur, ou de la TV qui n'arrive pas à décoder.
+- Réglages : « Tampon de lecture » Normal / Grand / Maximum (films et séries) : plus d'avance chargée = moins de coupures quand le serveur ralentit, au prix d'un peu plus de mémoire.
+
+=== Version 3.5.12 ===
+- Mise à jour automatique de la playlist : si elle échoue (pas de réseau au réveil de la TV, serveur indisponible), elle est retentée après 30 s, 1 min puis 2 min au lieu d'attendre le lendemain. Le texte du haut indique l'étape (« Mise à jour (2/3) : séries… »).
+  (Rappel : l'appli met déjà la playlist à jour toute seule à la première ouverture ou reprise de chaque nouveau jour ; Réglages > Contenu permet de choisir la fréquence.)
+
+=== Build GitHub (3.5.12) ===
+- Le workflow réessaie automatiquement le build (jusqu'à 4 fois, avec pause) quand Maven répond « 429 Too Many Requests », et utilise en plus un miroir Google de Maven Central pour limiter ces erreurs.

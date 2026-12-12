@@ -1,0 +1,67 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Écrire le nom du dépôt (mise à jour dans l'appli) et lire le versionCode
+        run: |
+          echo "${{ github.repository }}" > app/src/main/assets/update_repo.txt
+          echo "VC=$(grep -oE 'versionCode = [0-9]+' app/build.gradle.kts | grep -oE '[0-9]+')" >> $GITHUB_ENV
+      - name: Clé TMDB par défaut (secret GitHub TMDB_KEY, jamais écrite dans le code public)
+        env:
+          TMDB_KEY: ${{ secrets.TMDB_KEY }}
+        run: |
+          if [ -n "$TMDB_KEY" ]; then printf '%s' "$TMDB_KEY" > app/src/main/assets/tmdb_key.txt; fi
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+      # Build « release » (non debug) : nettement plus fluide. Même clé de signature, donc l'APK s'installe par-dessus l'ancien.
+      # Le fichier garde le nom app-debug.apk pour que ton lien Downloader reste identique.
+      # Les serveurs Maven répondent parfois « 429 Too Many Requests » aux machines GitHub : ce n'est pas une erreur du code.
+      # On réessaie donc plusieurs fois (avec une pause qui augmente) avant de baisser les bras.
+      - id: rel
+        continue-on-error: true
+        run: |
+          for i in 1 2 3 4; do
+            if gradle assembleRelease --no-daemon; then
+              cp app/build/outputs/apk/release/app-release.apk app-debug.apk
+              exit 0
+            fi
+            echo "Tentative $i échouée, nouvelle tentative dans $((i * 90)) s"
+            sleep $((i * 90))
+          done
+          exit 1
+      - name: Repli sur le build debug si le release échoue
+        if: steps.rel.outcome == 'failure'
+        run: |
+          for i in 1 2 3; do
+            if gradle assembleDebug --no-daemon; then
+              cp app/build/outputs/apk/debug/app-debug.apk app-debug.apk
+              exit 0
+            fi
+            echo "Tentative $i échouée, nouvelle tentative dans $((i * 90)) s"
+            sleep $((i * 90))
+          done
+          exit 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IPTV-apk
+          path: app-debug.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Version ${{ github.run_number }}
+          body: "versionCode=${{ env.VC }}"
+          files: app-debug.apk

@@ -10,6 +10,7 @@ jobs:
     runs-on: ubuntu-24.04
     defaults:
       run:
+        shell: bash
         working-directory: KINEO-4.6.0/IPTV
     steps:
       - uses: actions/checkout@v4
@@ -21,7 +22,12 @@ jobs:
         with:
           gradle-version: 8.7
       - run: echo "${{ github.repository }}" > app/src/main/assets/update_repo.txt
-      - run: gradle assembleDebug --no-daemon
+      - run: sed -i 's/fontSize = androidx\.compose\.ui\.unit\.TextUnit(11f, androidx\.compose\.ui\.unit\.TextUnitType\.Sp)/fontSize = 11.sp/' app/src/main/java/com/perso/iptv/PlayerActivity.kt
+      - run: gradle assembleDebug --no-daemon 2>&1 | tee build.log
+      - if: failure()
+        run: |
+          msg=$(grep '^e:' build.log | head -30 | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}')
+          echo "::error::$msg"
       - uses: actions/upload-artifact@v4
         with:
           name: IPTV-apk

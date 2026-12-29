@@ -24,23 +24,21 @@ jobs:
       - run: echo "${{ github.repository }}" > app/src/main/assets/update_repo.txt
       - name: Corrections
         run: |
+          sed -i 's/versionCode = 53/versionCode = 55/' app/build.gradle.kts
           cd app/src/main/java/com/perso/iptv
+          sed -i '/^class MainActivity : ComponentActivity() {$/a\    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean = try { super.dispatchKeyEvent(event) } catch (e: IllegalStateException) { true }' MainActivity.kt
           sed -i 's/fontSize = androidx\.compose\.ui\.unit\.TextUnit(11f, androidx\.compose\.ui\.unit\.TextUnitType\.Sp)/fontSize = 11.sp/' PlayerActivity.kt
           sed -i '/^import androidx\.compose\.ui\.input\.key\.nativeKeyEvent$/d' MainActivity.kt
           sed -i '0,/^import androidx\.media3\.datasource\.HttpDataSource$/{//d}' PlayerActivity.kt
           sed -i 's/p\.trackSelectionParameters = p\.trackSelectionParameters\.buildUpon()\.setTunnelingEnabled(true)\.build()/(p.trackSelectionParameters as? androidx.media3.exoplayer.trackselection.DefaultTrackSelector.Parameters)?.let { p.trackSelectionParameters = it.buildUpon().setTunnelingEnabled(true).build() }/' PlayerActivity.kt
-      - run: gradle assembleDebug --no-daemon 2>&1 | tee build.log
+      - run: gradle assembleRelease --no-daemon 2>&1 | tee build.log
       - if: failure()
         run: |
           msg=$(grep '^e:' build.log | head -30 | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}')
           echo "::error::$msg"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: IPTV-apk
-          path: KINEO-4.6.0/IPTV/app/build/outputs/apk/debug/app-debug.apk
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
           name: Version ${{ github.run_number }}
-          body: "versionCode=53"
-          files: KINEO-4.6.0/IPTV/app/build/outputs/apk/debug/app-debug.apk
+          body: "versionCode=55"
+          files: KINEO-4.6.0/IPTV/app/build/outputs/apk/release/app-release.apk

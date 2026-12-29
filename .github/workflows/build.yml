@@ -22,7 +22,13 @@ jobs:
         with:
           gradle-version: 8.7
       - run: echo "${{ github.repository }}" > app/src/main/assets/update_repo.txt
-      - run: sed -i 's/fontSize = androidx\.compose\.ui\.unit\.TextUnit(11f, androidx\.compose\.ui\.unit\.TextUnitType\.Sp)/fontSize = 11.sp/' app/src/main/java/com/perso/iptv/PlayerActivity.kt
+      - name: Corrections
+        run: |
+          cd app/src/main/java/com/perso/iptv
+          sed -i 's/fontSize = androidx\.compose\.ui\.unit\.TextUnit(11f, androidx\.compose\.ui\.unit\.TextUnitType\.Sp)/fontSize = 11.sp/' PlayerActivity.kt
+          sed -i '/^import androidx\.compose\.ui\.input\.key\.nativeKeyEvent$/d' MainActivity.kt
+          sed -i '0,/^import androidx\.media3\.datasource\.HttpDataSource$/{//d}' PlayerActivity.kt
+          sed -i 's/p\.trackSelectionParameters = p\.trackSelectionParameters\.buildUpon()\.setTunnelingEnabled(true)\.build()/(p.trackSelectionParameters as? androidx.media3.exoplayer.trackselection.DefaultTrackSelector.Parameters)?.let { p.trackSelectionParameters = it.buildUpon().setTunnelingEnabled(true).build() }/' PlayerActivity.kt
       - run: gradle assembleDebug --no-daemon 2>&1 | tee build.log
       - if: failure()
         run: |

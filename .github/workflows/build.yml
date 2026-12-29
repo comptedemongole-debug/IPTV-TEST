@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-24.04
     defaults:
       run:
-        working-directory: IPTV
+        working-directory: KINEO-4.6.0/IPTV
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -20,14 +20,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.7
-          build-root-directory: IPTV
+      - run: echo "${{ github.repository }}" > app/src/main/assets/update_repo.txt
       - run: gradle assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: IPTV-apk
-          path: IPTV/app/build/outputs/apk/debug/app-debug.apk
+          path: KINEO-4.6.0/IPTV/app/build/outputs/apk/debug/app-debug.apk
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
           name: Version ${{ github.run_number }}
-          files: IPTV/app/build/outputs/apk/debug/app-debug.apk
+          body: "versionCode=53"
+          files: KINEO-4.6.0/IPTV/app/build/outputs/apk/debug/app-debug.apk

@@ -24,13 +24,21 @@ jobs:
       - run: echo "${{ github.repository }}" > app/src/main/assets/update_repo.txt
       - name: Corrections
         run: |
-          sed -i 's/versionCode = 53/versionCode = 55/' app/build.gradle.kts
+          sed -i 's/versionCode = 53/versionCode = 60/' app/build.gradle.kts
           cd app/src/main/java/com/perso/iptv
+          sed -i '/^    val baseRows = /i\    val shown = remember(data, kind) { val best = if (kind == "vod") data.all.map { it to (it.rating.toFloatOrNull() ?: 0f) }.filter { it.second > 0f }.sortedByDescending { it.second }.take(40).map { it.first } else emptyList(); if (best.isEmpty()) data.rows else listOf(Shelf("Films les mieux notés", best)) + data.rows }' MainActivity.kt
+          sed -i 's/^            itemsIndexed(data\.rows) { ri, shelf ->$/            itemsIndexed(shown) { ri, shelf ->/' MainActivity.kt
+          sed -i 's/7 to "Accueil", //; s/, 8 to "Ma bibliothèque"//; s/Triple(7, R\.drawable\.nav_home, "Accueil"), //; s/Triple(8, R\.drawable\.nav_heart, "Ma bibliothèque"), //; s/getInt("start_tab", 7))/getInt("start_tab", 1).let { if (it == 7) 1 else it })/; s/1 -> 2; else -> 7 };/1 -> 2; else -> 0 };/' MainActivity.kt
           sed -i '/^class MainActivity : ComponentActivity() {$/a\    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean = try { super.dispatchKeyEvent(event) } catch (e: IllegalStateException) { true }' MainActivity.kt
           sed -i 's/fontSize = androidx\.compose\.ui\.unit\.TextUnit(11f, androidx\.compose\.ui\.unit\.TextUnitType\.Sp)/fontSize = 11.sp/' PlayerActivity.kt
           sed -i '/^import androidx\.compose\.ui\.input\.key\.nativeKeyEvent$/d' MainActivity.kt
           sed -i '0,/^import androidx\.media3\.datasource\.HttpDataSource$/{//d}' PlayerActivity.kt
           sed -i 's/p\.trackSelectionParameters = p\.trackSelectionParameters\.buildUpon()\.setTunnelingEnabled(true)\.build()/(p.trackSelectionParameters as? androidx.media3.exoplayer.trackselection.DefaultTrackSelector.Parameters)?.let { p.trackSelectionParameters = it.buildUpon().setTunnelingEnabled(true).build() }/' PlayerActivity.kt
+          sed -i 's/if (out\.size < 12 \&\& q\.length >= 4) {/if (out.isEmpty() \&\& q.length >= 4) {/' SearchIndex.kt
+          sed -i '/^object SearchIndex {$/a\    fun warm(kind: String, all: List<Item>) { names(kind, all) }' SearchIndex.kt
+          sed -i 's/k, data\[k\]?\.all ?: emptyList(), t, 200,/k, data[k]?.all ?: emptyList(), t, 60,/' Repo.kt
+          sed -i '/^    LaunchedEffect(q) {$/i\    LaunchedEffect(Unit) { withContext(Dispatchers.Default) { for (k in listOf("vod", "live", "series")) repo.data[k]?.let { SearchIndex.warm(k, it.all) } } }' MainActivity.kt
+          sed -i 's/^        res = repo\.search(q)$/        delay(100)\n        res = repo.search(q)/' MainActivity.kt
       - run: gradle assembleRelease --no-daemon 2>&1 | tee build.log
       - if: failure()
         run: |
@@ -40,5 +48,5 @@ jobs:
         with:
           tag_name: v${{ github.run_number }}
           name: Version ${{ github.run_number }}
-          body: "versionCode=55"
+          body: "versionCode=60"
           files: KINEO-4.6.0/IPTV/app/build/outputs/apk/release/app-release.apk

@@ -28,7 +28,7 @@ jobs:
           bash -e /tmp/fix.sh
           (cd "$GITHUB_WORKSPACE" && git apply kineo.patch)
           sed -i '/^fun HeroEffects/,+25s/delay(250)/delay(450)/' app/src/main/java/com/perso/iptv/MainActivity.kt
-          sed -i 's/versionCode = 64/versionCode = 65/' app/build.gradle.kts
+          sed -i 's/versionCode = 64/versionCode = 1${{ github.run_number }}/' app/build.gradle.kts
       - run: gradle assembleRelease --no-daemon 2>&1 | tee build.log
       - if: failure()
         run: |
@@ -38,5 +38,5 @@ jobs:
         with:
           tag_name: v${{ github.run_number }}
           name: Version ${{ github.run_number }}
-          body: "versionCode=65"
+          body: "versionCode=1${{ github.run_number }}"
           files: KINEO-4.6.0/IPTV/app/build/outputs/apk/release/app-release.apk

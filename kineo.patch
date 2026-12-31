@@ -1,0 +1,142 @@
+diff --git a/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/MainActivity.kt b/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/MainActivity.kt
+index cb7fd4e..56854e5 100644
+--- a/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/MainActivity.kt
++++ b/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/MainActivity.kt
+@@ -1173,6 +1173,15 @@ fun CollectionGrid(title: String, list: List<Item>, posKey: String, onOpen: (Ite
+             try { first.requestFocus() } catch (e: Exception) { /* ignoré */ }
+         }
+     }
++    var sort by remember { mutableStateOf(0) }
++    val sorted = remember(list, sort) {
++        when (sort) {
++            1 -> list.sortedByDescending { it.added }
++            2 -> list.sortedBy { it.name.lowercase() }
++            3 -> list.sortedByDescending { it.rating.toFloatOrNull() ?: 0f }
++            else -> list
++        }
++    }
+     Column(Modifier.fillMaxSize()) {
+         Row(
+             Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 10.dp),
+@@ -1191,6 +1200,8 @@ fun CollectionGrid(title: String, list: List<Item>, posKey: String, onOpen: (Ite
+             Text(title, color = TXT, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+             Spacer(Modifier.width(12.dp))
+             Text("${list.size} titres", color = MUTED, fontSize = 14.sp)
++            Spacer(Modifier.width(20.dp))
++            Pill("Trier : " + listOf("par défaut", "récents", "A à Z", "mieux notés")[sort], false) { sort = (sort + 1) % 4 }
+         }
+         LazyVerticalGrid(
+             columns = GridCells.Adaptive(128.dp),
+@@ -1200,7 +1211,7 @@ fun CollectionGrid(title: String, list: List<Item>, posKey: String, onOpen: (Ite
+             state = gridState,
+             modifier = Modifier.fillMaxSize()
+         ) {
+-            itemsIndexed(list) { _, it ->
++            itemsIndexed(sorted) { _, it ->
+                 Poster(it, 2f / 3f, false, {}, focusMe = if (savedPos?.itemId == it.id) restoreFr else null) {
+                     val gp = gridPos.getOrPut(posKey) { GridPos() }
+                     gp.index = gridState.firstVisibleItemIndex
+@@ -1215,6 +1226,7 @@ fun CollectionGrid(title: String, list: List<Item>, posKey: String, onOpen: (Ite
+ 
+ @Composable
+ fun Poster(item: Item, ratio: Float, fit: Boolean, onFocus: (Item) -> Unit, progress: Float = -1f, w: Dp = 124.dp, focusMe: FocusRequester? = null, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
++    val seen = if (progress >= 0f) progress else Zap.repo?.resumes?.firstOrNull { it.kind == "vod" && it.title == item.name && it.dur > 0L }?.let { it.pos.toFloat() / it.dur } ?: -1f
+     var f by remember { mutableStateOf(false) }
+     var longPress by remember { mutableStateOf(false) }
+     val perf = LocalPerf.current
+@@ -1264,12 +1276,12 @@ fun Poster(item: Item, ratio: Float, fit: Boolean, onFocus: (Item) -> Unit, prog
+                 modifier = Modifier.align(Alignment.Center).padding(6.dp)
+             )
+         }
+-        if (progress >= 0f) {
++        if (seen >= 0f) {
+             Box(
+                 Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp)
+                     .height(4.dp).background(Color(0x99000000), RoundedCornerShape(2.dp))
+             ) {
+-                Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).fillMaxHeight().background(ACCENT, RoundedCornerShape(2.dp)))
++                Box(Modifier.fillMaxWidth(seen.coerceIn(0f, 1f)).fillMaxHeight().background(ACCENT, RoundedCornerShape(2.dp)))
+             }
+         }
+         if (f) {
+diff --git a/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/PlayerActivity.kt b/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/PlayerActivity.kt
+index 658ff7e..243f0a1 100644
+--- a/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/PlayerActivity.kt
++++ b/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/PlayerActivity.kt
+@@ -118,7 +118,7 @@ object Zap {
+ 
+ sealed class MenuEntry {
+     class Header(val text: String) : MenuEntry()
+-    class Row(val label: String, val sub: String, val selected: Boolean, val done: Boolean = false, val img: String? = null, val dur: String = "", val onPick: () -> Unit) : MenuEntry()
++    class Row(val label: String, val sub: String, val selected: Boolean, val done: Boolean = false, val img: String? = null, val dur: String = "", val channel: Item? = null, val onPick: () -> Unit) : MenuEntry()
+ }
+ 
+ private val MENU_BG = Color(0xEE101010)
+@@ -1236,9 +1236,21 @@ class PlayerActivity : ComponentActivity() {
+     private fun buildMenu(): List<MenuEntry> {
+         val out = ArrayList<MenuEntry>()
+         if (live) {
++            if (menuMode == 2) {
++                out.add(MenuEntry.Header("Grille des programmes : en cours, puis suivants"))
++                val all = Zap.repo?.let { r -> r.data["live"]?.all?.filter { !r.isHiddenItem("live", it) } } ?: Zap.items
++                val playing = Zap.items.getOrNull(Zap.index)?.id
++                all.forEachIndexed { i, ch ->
++                    out.add(MenuEntry.Row(ch.name, "", ch.id == playing, channel = ch) { Zap.items = all; zapTo(i); closeMenu() })
++                }
++                return out
++            }
++            out.add(MenuEntry.Row("▦  Grille des programmes", "Toutes les chaînes", false) { menuMode = 2; refreshMenu() })
+             out.add(MenuEntry.Header("Chaînes"))
+             Zap.items.forEachIndexed { i, ch ->
+-                val prog = Zap.repo?.progsFor(ch)?.firstOrNull()?.title ?: ""
++                val p = Zap.repo?.progsFor(ch) ?: emptyList()
++                val next = p.getOrNull(1)?.let { "  •  Ensuite : ${it.title}" } ?: ""
++                val prog = (p.firstOrNull()?.title ?: "") + next
+                 out.add(MenuEntry.Row("${i + 1}   ${ch.name}", prog, i == Zap.index) { zapTo(i); closeMenu() })
+             }
+         } else if (episodeContext()) {
+@@ -1475,7 +1487,8 @@ fun PlayerMenu(
+         } else onClose()
+     }
+     Row(Modifier.fillMaxSize().padding(24.dp), horizontalArrangement = if (settings) Arrangement.End else Arrangement.Start) {
+-        Column(Modifier.width(360.dp).fillMaxHeight().background(MENU_BG, RoundedCornerShape(16.dp)).border(1.dp, MENU_ACCENT, RoundedCornerShape(16.dp)).padding(vertical = 14.dp)) {
++        val grid = entries.any { it is MenuEntry.Row && it.channel != null }
++        Column((if (grid) Modifier.fillMaxWidth() else Modifier.width(360.dp)).fillMaxHeight().background(MENU_BG, RoundedCornerShape(16.dp)).border(1.dp, MENU_ACCENT, RoundedCornerShape(16.dp)).padding(vertical = 14.dp)) {
+             Text(
+                 heading, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFC9C9D2),
+                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp)
+@@ -1548,6 +1561,7 @@ fun MenuRow(e: MenuEntry.Row, modifier: Modifier) {
+             .clickable(onClick = e.onPick)
+             .padding(horizontal = 20.dp, vertical = 10.dp)
+     ) {
++        if (e.channel != null) GridLine(e.channel) else
+         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+             if (e.dur.isNotBlank()) androidx.compose.material3.Text(e.dur, color = MENU_ACCENT, fontSize = 11.sp, modifier = Modifier.padding(end = 8.dp))
+             if (e.img != null) coil.compose.AsyncImage(e.img, null, Modifier.padding(end = 10.dp).width(64.dp).height(36.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+@@ -1562,3 +1576,26 @@ fun MenuRow(e: MenuEntry.Row, modifier: Modifier) {
+         }
+     }
+ }
++
++@Composable
++private fun GridLine(ch: Item) {
++    var list by remember(ch.id) { mutableStateOf(Zap.repo?.progsFor(ch) ?: emptyList()) }
++    androidx.compose.runtime.LaunchedEffect(ch.id) {
++        if (list.size < 2) {
++            kotlinx.coroutines.delay(300)
++            try { Zap.repo?.shortEpg(ch.id)?.let { if (it.isNotEmpty()) list = it } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { }
++        }
++    }
++    val hour = remember { java.text.SimpleDateFormat("HH:mm", java.util.Locale.FRANCE) }
++    androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
++        androidx.compose.material3.Text(ch.name, color = Color.White, maxLines = 2, fontSize = 13.sp, modifier = Modifier.weight(0.8f).padding(end = 8.dp))
++        for (n in 0..2) {
++            val p = list.getOrNull(n)
++            androidx.compose.material3.Text(
++                if (p == null) "—" else hour.format(java.util.Date(p.start * 1000)) + "  " + p.title,
++                color = if (n == 0) MENU_ACCENT else Color.White, maxLines = 2, fontSize = 12.sp,
++                modifier = Modifier.weight(1f).padding(end = 6.dp).background(Color(0x22FFFFFF)).padding(6.dp)
++            )
++        }
++    }
++}

@@ -69,7 +69,7 @@ index cb7fd4e..adeab0d 100644
          }
          if (f) {
 diff --git a/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/PlayerActivity.kt b/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/PlayerActivity.kt
-index 658ff7e..d2ab66a 100644
+index 658ff7e..dc3a02a 100644
 --- a/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/PlayerActivity.kt
 +++ b/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/PlayerActivity.kt
 @@ -118,7 +118,7 @@ object Zap {
@@ -105,16 +105,17 @@ index 658ff7e..d2ab66a 100644
              }
          }
  
-@@ -320,7 +323,7 @@ class PlayerActivity : ComponentActivity() {
+@@ -320,7 +323,8 @@ class PlayerActivity : ComponentActivity() {
              getSharedPreferences("kineo_player", MODE_PRIVATE).getInt("sub_size", 1).coerceIn(0, subSizes.size - 1)
          } catch (e: Exception) { 1 }
          applySubSize()
 -        view.controllerShowTimeoutMs = 3000
 +        view.controllerShowTimeoutMs = 8000
++        view.controllerAutoShow = !live   // en direct, le lecteur ne s'ouvre que sur OK
          view.setControllerVisibilityListener(object : PlayerView.ControllerVisibilityListener {
              override fun onVisibilityChanged(visibility: Int) {
                  val vis = if (visibility == View.VISIBLE && !menuOpen) View.VISIBLE else View.GONE
-@@ -960,6 +963,27 @@ class PlayerActivity : ComponentActivity() {
+@@ -960,6 +964,27 @@ class PlayerActivity : ComponentActivity() {
          view.subtitleView?.setFractionalTextSize(subSizes[subSizeIdx])
      }
  
@@ -142,7 +143,7 @@ index 658ff7e..d2ab66a 100644
      private fun refreshMenu() {
          menuEntries = if (menuMode == 1) buildSettings() else buildMenu()
      }
-@@ -1068,10 +1092,10 @@ class PlayerActivity : ComponentActivity() {
+@@ -1068,10 +1093,10 @@ class PlayerActivity : ComponentActivity() {
      /** Réglages du lecteur (roue crantée) : lecture (vitesse, intro, minuteur), piste audio, sous-titres. */
      /** ← / → servent aux sauts en film / série, commandes affichées ou non (sauf sur les boutons Prog et ⚙ du haut). */
      private fun arrowsSeek(): Boolean =
@@ -155,7 +156,7 @@ index 658ff7e..d2ab66a 100644
  
      private fun dpx(n: Int): Int = (n * resources.displayMetrics.density).toInt()
  
-@@ -1236,9 +1260,36 @@ class PlayerActivity : ComponentActivity() {
+@@ -1236,9 +1261,36 @@ class PlayerActivity : ComponentActivity() {
      private fun buildMenu(): List<MenuEntry> {
          val out = ArrayList<MenuEntry>()
          if (live) {
@@ -193,7 +194,7 @@ index 658ff7e..d2ab66a 100644
                  out.add(MenuEntry.Row("${i + 1}   ${ch.name}", prog, i == Zap.index) { zapTo(i); closeMenu() })
              }
          } else if (episodeContext()) {
-@@ -1266,6 +1317,7 @@ class PlayerActivity : ComponentActivity() {
+@@ -1266,6 +1318,7 @@ class PlayerActivity : ComponentActivity() {
      }
  
      private fun openMenu(settings: Boolean = false) {
@@ -201,7 +202,20 @@ index 658ff7e..d2ab66a 100644
          menuMode = if (settings) 1 else 0
          if (!settings && !live && episodeContext()) {
              menuSeasons = Zap.eps.map { it.season }.distinct()
-@@ -1344,6 +1396,19 @@ class PlayerActivity : ComponentActivity() {
+@@ -1305,6 +1358,12 @@ class PlayerActivity : ComponentActivity() {
+     }
+ 
+     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
++        // TV en direct, lecteur fermé : haut / bas changent de chaîne sans ouvrir le lecteur (appui ET relâchement)
++        if ((e.keyCode == KeyEvent.KEYCODE_DPAD_UP || e.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) &&
++            live && !menuOpen && !failed && Zap.items.isNotEmpty() && !view.isControllerFullyVisible) {
++            if (e.action == KeyEvent.ACTION_DOWN) zap(if (e.keyCode == KeyEvent.KEYCODE_DPAD_UP) 1 else -1)
++            return true
++        }
+         if (e.action == KeyEvent.ACTION_UP) {
+             val ku = e.keyCode
+             if (ku == KeyEvent.KEYCODE_BACK && swallowBackUp) {
+@@ -1344,6 +1403,19 @@ class PlayerActivity : ComponentActivity() {
                  view.showController()
                  return true
              }
@@ -221,7 +235,7 @@ index 658ff7e..d2ab66a 100644
              // Films / séries : ← −10 s, → +10 s (puis 30 s, 60 s si on enchaîne), sans afficher les commandes
              if ((k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT) && arrowsSeek()) {
                  val p = exo
-@@ -1475,7 +1540,8 @@ fun PlayerMenu(
+@@ -1475,7 +1547,8 @@ fun PlayerMenu(
          } else onClose()
      }
      Row(Modifier.fillMaxSize().padding(24.dp), horizontalArrangement = if (settings) Arrangement.End else Arrangement.Start) {
@@ -231,7 +245,7 @@ index 658ff7e..d2ab66a 100644
              Text(
                  heading, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFC9C9D2),
                  modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp)
-@@ -1548,6 +1614,7 @@ fun MenuRow(e: MenuEntry.Row, modifier: Modifier) {
+@@ -1548,6 +1621,7 @@ fun MenuRow(e: MenuEntry.Row, modifier: Modifier) {
              .clickable(onClick = e.onPick)
              .padding(horizontal = 20.dp, vertical = 10.dp)
      ) {
@@ -239,7 +253,7 @@ index 658ff7e..d2ab66a 100644
          Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
              if (e.dur.isNotBlank()) androidx.compose.material3.Text(e.dur, color = MENU_ACCENT, fontSize = 11.sp, modifier = Modifier.padding(end = 8.dp))
              if (e.img != null) coil.compose.AsyncImage(e.img, null, Modifier.padding(end = 10.dp).width(64.dp).height(36.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-@@ -1562,3 +1629,26 @@ fun MenuRow(e: MenuEntry.Row, modifier: Modifier) {
+@@ -1562,3 +1636,26 @@ fun MenuRow(e: MenuEntry.Row, modifier: Modifier) {
          }
      }
  }

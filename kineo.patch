@@ -1,12 +1,21 @@
 diff --git a/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/MainActivity.kt b/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/MainActivity.kt
-index cb7fd4e..56854e5 100644
+index cb7fd4e..adeab0d 100644
 --- a/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/MainActivity.kt
 +++ b/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/MainActivity.kt
-@@ -1173,6 +1173,15 @@ fun CollectionGrid(title: String, list: List<Item>, posKey: String, onOpen: (Ite
+@@ -1155,6 +1155,8 @@ fun SeeAllCard(total: Int, w: Dp, focusMe: FocusRequester? = null, onClick: () -
+ }
+ 
+ /** Tous les titres d'une catégorie, en grille. Retour = revient aux rangées. */
++private val sortMemo = HashMap<String, Int>()
++
+ @Composable
+ fun CollectionGrid(title: String, list: List<Item>, posKey: String, onOpen: (Item) -> Unit, onBack: () -> Unit) {
+     val first = remember { FocusRequester() }
+@@ -1173,6 +1175,15 @@ fun CollectionGrid(title: String, list: List<Item>, posKey: String, onOpen: (Ite
              try { first.requestFocus() } catch (e: Exception) { /* ignoré */ }
          }
      }
-+    var sort by remember { mutableStateOf(0) }
++    var sort by remember(posKey) { mutableStateOf(sortMemo[posKey] ?: 0) }
 +    val sorted = remember(list, sort) {
 +        when (sort) {
 +            1 -> list.sortedByDescending { it.added }
@@ -18,16 +27,16 @@ index cb7fd4e..56854e5 100644
      Column(Modifier.fillMaxSize()) {
          Row(
              Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 10.dp),
-@@ -1191,6 +1200,8 @@ fun CollectionGrid(title: String, list: List<Item>, posKey: String, onOpen: (Ite
+@@ -1191,6 +1202,8 @@ fun CollectionGrid(title: String, list: List<Item>, posKey: String, onOpen: (Ite
              Text(title, color = TXT, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
              Spacer(Modifier.width(12.dp))
              Text("${list.size} titres", color = MUTED, fontSize = 14.sp)
 +            Spacer(Modifier.width(20.dp))
-+            Pill("Trier : " + listOf("par défaut", "récents", "A à Z", "mieux notés")[sort], false) { sort = (sort + 1) % 4 }
++            Pill("Trier : " + listOf("par défaut", "récents", "A à Z", "mieux notés")[sort], false) { sort = (sort + 1) % 4; sortMemo[posKey] = sort }
          }
          LazyVerticalGrid(
              columns = GridCells.Adaptive(128.dp),
-@@ -1200,7 +1211,7 @@ fun CollectionGrid(title: String, list: List<Item>, posKey: String, onOpen: (Ite
+@@ -1200,7 +1213,7 @@ fun CollectionGrid(title: String, list: List<Item>, posKey: String, onOpen: (Ite
              state = gridState,
              modifier = Modifier.fillMaxSize()
          ) {
@@ -36,7 +45,7 @@ index cb7fd4e..56854e5 100644
                  Poster(it, 2f / 3f, false, {}, focusMe = if (savedPos?.itemId == it.id) restoreFr else null) {
                      val gp = gridPos.getOrPut(posKey) { GridPos() }
                      gp.index = gridState.firstVisibleItemIndex
-@@ -1215,6 +1226,7 @@ fun CollectionGrid(title: String, list: List<Item>, posKey: String, onOpen: (Ite
+@@ -1215,6 +1228,7 @@ fun CollectionGrid(title: String, list: List<Item>, posKey: String, onOpen: (Ite
  
  @Composable
  fun Poster(item: Item, ratio: Float, fit: Boolean, onFocus: (Item) -> Unit, progress: Float = -1f, w: Dp = 124.dp, focusMe: FocusRequester? = null, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
@@ -44,7 +53,7 @@ index cb7fd4e..56854e5 100644
      var f by remember { mutableStateOf(false) }
      var longPress by remember { mutableStateOf(false) }
      val perf = LocalPerf.current
-@@ -1264,12 +1276,12 @@ fun Poster(item: Item, ratio: Float, fit: Boolean, onFocus: (Item) -> Unit, prog
+@@ -1264,12 +1278,12 @@ fun Poster(item: Item, ratio: Float, fit: Boolean, onFocus: (Item) -> Unit, prog
                  modifier = Modifier.align(Alignment.Center).padding(6.dp)
              )
          }
@@ -60,7 +69,7 @@ index cb7fd4e..56854e5 100644
          }
          if (f) {
 diff --git a/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/PlayerActivity.kt b/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/PlayerActivity.kt
-index 658ff7e..243f0a1 100644
+index 658ff7e..d2ab66a 100644
 --- a/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/PlayerActivity.kt
 +++ b/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/PlayerActivity.kt
 @@ -118,7 +118,7 @@ object Zap {
@@ -72,16 +81,105 @@ index 658ff7e..243f0a1 100644
  }
  
  private val MENU_BG = Color(0xEE101010)
-@@ -1236,9 +1236,21 @@ class PlayerActivity : ComponentActivity() {
+@@ -200,6 +200,9 @@ class PlayerActivity : ComponentActivity() {
+     private var imgX: String? = null
+     private var kindX = "vod"
+     private var menuOpen by mutableStateOf(false)
++    private var gridCh: Item? = null
++    private var fullList: List<Prog> = emptyList()
++    private var fullVersion by mutableStateOf(0)
+     private var menuMode by mutableStateOf(0)   // 0 = Prog (épisodes / chaînes / films), 1 = Réglages (roue crantée)
+     private var menuEntries by mutableStateOf<List<MenuEntry>>(emptyList())
+     private var menuPinned by mutableStateOf<MenuEntry.Row?>(null)
+@@ -267,11 +270,11 @@ class PlayerActivity : ComponentActivity() {
+         menuView = ComposeView(this)
+         menuView.setContent {
+             MaterialTheme(colorScheme = darkColorScheme(primary = MENU_ACCENT)) {
+-                if (menuOpen) PlayerMenu(
++                if (menuOpen) androidx.compose.runtime.key(menuMode, fullVersion) { PlayerMenu(
+                         menuEntries, menuPinned, menuTitle, menuSub, if (menuMode == 1) "Réglages" else "≡  Prog", menuMode == 1,
+                         if (menuMode == 0) menuSeasons else emptyList(), menuSeason,
+                         { sn -> menuSeason = sn; menuEntries = buildMenu() }
+-                    ) { closeMenu() }
++                    ) { if (menuMode == 3) { menuMode = 2; refreshMenu() } else closeMenu() } }
+             }
+         }
+ 
+@@ -320,7 +323,7 @@ class PlayerActivity : ComponentActivity() {
+             getSharedPreferences("kineo_player", MODE_PRIVATE).getInt("sub_size", 1).coerceIn(0, subSizes.size - 1)
+         } catch (e: Exception) { 1 }
+         applySubSize()
+-        view.controllerShowTimeoutMs = 3000
++        view.controllerShowTimeoutMs = 8000
+         view.setControllerVisibilityListener(object : PlayerView.ControllerVisibilityListener {
+             override fun onVisibilityChanged(visibility: Int) {
+                 val vis = if (visibility == View.VISIBLE && !menuOpen) View.VISIBLE else View.GONE
+@@ -960,6 +963,27 @@ class PlayerActivity : ComponentActivity() {
+         view.subtitleView?.setFractionalTextSize(subSizes[subSizeIdx])
+     }
+ 
++    private var fullPlay: () -> Unit = {}
++
++    private fun openFull(ch: Item, all: List<Item>, i: Int) {
++        gridCh = ch
++        fullPlay = { Zap.items = all; zapTo(i) }
++        fullList = Zap.repo?.allProgs(ch) ?: emptyList()
++        menuMode = 3
++        refreshMenu()
++        fullVersion++
++        if (fullList.size < 4) handler.post {
++            kotlinx.coroutines.MainScope().launch {
++                val got = Zap.api?.epg(ch.id, 60) ?: emptyList()
++                if (menuOpen && menuMode == 3 && gridCh?.id == ch.id && got.size > fullList.size) {
++                    fullList = got
++                    refreshMenu()
++                    fullVersion++
++                }
++            }
++        }
++    }
++
+     private fun refreshMenu() {
+         menuEntries = if (menuMode == 1) buildSettings() else buildMenu()
+     }
+@@ -1068,10 +1092,10 @@ class PlayerActivity : ComponentActivity() {
+     /** Réglages du lecteur (roue crantée) : lecture (vitesse, intro, minuteur), piste audio, sous-titres. */
+     /** ← / → servent aux sauts en film / série, commandes affichées ou non (sauf sur les boutons Prog et ⚙ du haut). */
+     private fun arrowsSeek(): Boolean =
+-        !menuOpen && !live && !failed && exo != null && !progBtn.hasFocus() && !gearBtn.hasFocus()
++        !menuOpen && !live && !failed && exo != null && !progBtn.hasFocus() && !gearBtn.hasFocus() && !view.isControllerFullyVisible
+ 
+     /** ← / → ne doivent JAMAIS réveiller le lecteur : seuls ↑ / ↓ le font (sauf sur les boutons Prog / ⚙ où ← → servent à naviguer). */
+-    private fun arrowsMute(): Boolean = !menuOpen && !progBtn.hasFocus() && !gearBtn.hasFocus()
++    private fun arrowsMute(): Boolean = !menuOpen && !progBtn.hasFocus() && !gearBtn.hasFocus() && (live || !view.isControllerFullyVisible)
+ 
+     private fun dpx(n: Int): Int = (n * resources.displayMetrics.density).toInt()
+ 
+@@ -1236,9 +1260,36 @@ class PlayerActivity : ComponentActivity() {
      private fun buildMenu(): List<MenuEntry> {
          val out = ArrayList<MenuEntry>()
          if (live) {
++            if (menuMode == 3) {
++                val ch = gridCh ?: return out
++                out.add(MenuEntry.Header(ch.name))
++                out.add(MenuEntry.Row("▶  Regarder cette chaîne", "", true) { fullPlay(); closeMenu() })
++                out.add(MenuEntry.Row("‹  Retour à la grille", "", false) { menuMode = 2; refreshMenu() })
++                val f = java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.FRANCE)
++                if (fullList.isEmpty()) out.add(MenuEntry.Row("Aucun programme reçu pour le moment", "", false) { })
++                fullList.forEach { p ->
++                    out.add(MenuEntry.Row(p.title, f.format(java.util.Date(p.start * 1000)) + " – " + f.format(java.util.Date(p.stop * 1000)), false) { })
++                }
++                return out
++            }
 +            if (menuMode == 2) {
 +                out.add(MenuEntry.Header("Grille des programmes : en cours, puis suivants"))
-+                val all = Zap.repo?.let { r -> r.data["live"]?.all?.filter { !r.isHiddenItem("live", it) } } ?: Zap.items
-+                val playing = Zap.items.getOrNull(Zap.index)?.id
++                val shown = Zap.repo?.let { r -> r.data["live"]?.let { d -> r.visible("live", d).all } } ?: Zap.items
++                val real = shown.filter { c -> !c.name.contains("##") && !c.name.contains("**") && !c.name.contains("==") && !c.name.contains("---") }
++                val all = real.filter { it.epgId.isNotBlank() }.ifEmpty { real }
++                val wanted = gridCh?.id ?: Zap.items.getOrNull(Zap.index)?.id
++                val focusId = all.firstOrNull { it.id == wanted }?.id ?: all.firstOrNull()?.id
 +                all.forEachIndexed { i, ch ->
-+                    out.add(MenuEntry.Row(ch.name, "", ch.id == playing, channel = ch) { Zap.items = all; zapTo(i); closeMenu() })
++                    out.add(MenuEntry.Row(ch.name, "", ch.id == focusId, channel = ch) { openFull(ch, all, i) })
 +                }
 +                return out
 +            }
@@ -95,7 +193,35 @@ index 658ff7e..243f0a1 100644
                  out.add(MenuEntry.Row("${i + 1}   ${ch.name}", prog, i == Zap.index) { zapTo(i); closeMenu() })
              }
          } else if (episodeContext()) {
-@@ -1475,7 +1487,8 @@ fun PlayerMenu(
+@@ -1266,6 +1317,7 @@ class PlayerActivity : ComponentActivity() {
+     }
+ 
+     private fun openMenu(settings: Boolean = false) {
++        gridCh = null
+         menuMode = if (settings) 1 else 0
+         if (!settings && !live && episodeContext()) {
+             menuSeasons = Zap.eps.map { it.season }.distinct()
+@@ -1344,6 +1396,19 @@ class PlayerActivity : ComponentActivity() {
+                 view.showController()
+                 return true
+             }
++            if ((k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) && !menuOpen && numBuf.isEmpty() && !nextCard.hasFocus()) {
++                val f = currentFocus
++                if (!view.isControllerFullyVisible || f == null || f === view) {
++                    view.showController()
++                    view.post { view.findViewById<View>(androidx.media3.ui.R.id.exo_play_pause)?.requestFocus() }
++                    return true
++                }
++            }
++            if (k == KeyEvent.KEYCODE_BACK && !menuOpen && view.isControllerFullyVisible) {
++                view.hideController()
++                swallowBackUp = true
++                return true
++            }
+             // Films / séries : ← −10 s, → +10 s (puis 30 s, 60 s si on enchaîne), sans afficher les commandes
+             if ((k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT) && arrowsSeek()) {
+                 val p = exo
+@@ -1475,7 +1540,8 @@ fun PlayerMenu(
          } else onClose()
      }
      Row(Modifier.fillMaxSize().padding(24.dp), horizontalArrangement = if (settings) Arrangement.End else Arrangement.Start) {
@@ -105,7 +231,7 @@ index 658ff7e..243f0a1 100644
              Text(
                  heading, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFC9C9D2),
                  modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp)
-@@ -1548,6 +1561,7 @@ fun MenuRow(e: MenuEntry.Row, modifier: Modifier) {
+@@ -1548,6 +1614,7 @@ fun MenuRow(e: MenuEntry.Row, modifier: Modifier) {
              .clickable(onClick = e.onPick)
              .padding(horizontal = 20.dp, vertical = 10.dp)
      ) {
@@ -113,7 +239,7 @@ index 658ff7e..243f0a1 100644
          Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
              if (e.dur.isNotBlank()) androidx.compose.material3.Text(e.dur, color = MENU_ACCENT, fontSize = 11.sp, modifier = Modifier.padding(end = 8.dp))
              if (e.img != null) coil.compose.AsyncImage(e.img, null, Modifier.padding(end = 10.dp).width(64.dp).height(36.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-@@ -1562,3 +1576,26 @@ fun MenuRow(e: MenuEntry.Row, modifier: Modifier) {
+@@ -1562,3 +1629,26 @@ fun MenuRow(e: MenuEntry.Row, modifier: Modifier) {
          }
      }
  }
@@ -140,3 +266,36 @@ index 658ff7e..243f0a1 100644
 +        }
 +    }
 +}
+diff --git a/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/Repo.kt b/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/Repo.kt
+index 779d526..b871f2d 100644
+--- a/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/Repo.kt
++++ b/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/Repo.kt
+@@ -613,6 +613,12 @@ class Repo(private val ctx: Context, val api: Xtream) {
+     }
+ 
+     /** Programmes en cours et à venir pour une chaîne (depuis le cache). */
++    /** Tous les programmes à venir connus pour une chaîne (guide de 48 h). */
++    fun allProgs(item: Item): List<Prog> {
++        val now = System.currentTimeMillis() / 1000
++        return epg[item.epgId]?.filter { it.stop > now } ?: emptyList()
++    }
++
+     fun progsFor(item: Item): List<Prog> {
+         val l = epg[item.epgId] ?: return emptyList()
+         val now = System.currentTimeMillis() / 1000
+diff --git a/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/Xtream.kt b/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/Xtream.kt
+index bd72dda..cb83ef1 100644
+--- a/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/Xtream.kt
++++ b/KINEO-4.6.0/IPTV/app/src/main/java/com/perso/iptv/Xtream.kt
+@@ -319,9 +319,9 @@ class Xtream(server: String, private val user: String, private val pass: String)
+         s
+     }
+ 
+-    suspend fun epg(streamId: String): List<Prog> = withContext(Dispatchers.IO) {
++    suspend fun epg(streamId: String, limit: Int = 3): List<Prog> = withContext(Dispatchers.IO) {
+         try {
+-            val a = JSONObject(call("action=get_short_epg&stream_id=$streamId&limit=3")).optJSONArray("epg_listings")
++            val a = JSONObject(call("action=get_short_epg&stream_id=$streamId&limit=$limit")).optJSONArray("epg_listings")
+                 ?: return@withContext emptyList()
+             (0 until a.length()).map {
+                 val e = a.getJSONObject(it)

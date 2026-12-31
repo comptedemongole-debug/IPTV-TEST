@@ -26,10 +26,17 @@ jobs:
           git show 2879892:.github/workflows/build.yml | sed -n '/name: Corrections/,/gradle assemble/p' | grep '^          ' > /tmp/fix.sh
           sed -i 's/versionCode = 60/versionCode = 64/; s/(kind == "vod") data\.all/(kind != "live") data.all/; s/Shelf("Films les mieux notés", best)/Shelf(if (kind == "vod") "Films les mieux notés" else "Séries les mieux notées", best)/' /tmp/fix.sh
           bash -e /tmp/fix.sh
-      - run: gradle assembleRelease --no-daemon
+          (cd "$GITHUB_WORKSPACE" && git apply kineo.patch)
+          sed -i '/^fun HeroEffects/,+25s/delay(250)/delay(450)/' app/src/main/java/com/perso/iptv/MainActivity.kt
+          sed -i 's/versionCode = 64/versionCode = 65/' app/build.gradle.kts
+      - run: gradle assembleRelease --no-daemon 2>&1 | tee build.log
+      - if: failure()
+        run: |
+          msg=$(grep '^e:' build.log | head -30 | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}')
+          echo "::error::$msg"
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
           name: Version ${{ github.run_number }}
-          body: "versionCode=64"
+          body: "versionCode=65"
           files: KINEO-4.6.0/IPTV/app/build/outputs/apk/release/app-release.apk
